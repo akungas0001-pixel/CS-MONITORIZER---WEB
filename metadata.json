@@ -1,0 +1,8 @@
+{
+  "name": "Remix: Remix: CS Monitorizer",
+  "description": "A modern Customer Service (CS) logging and performance tracking dashboard for Karya Semesta Grup, featuring bulk shipping data parsers, leaderboards, and SPX layout exports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
