@@ -43,6 +43,9 @@ import {
 } from 'lucide-react';
 import { databaseService, supabase } from './supabaseService';
 import { Order, UserAccount, CustomerService, LoginLog, CSRank } from './types';
+import AppHeader from './components/AppHeader';
+import GlobalTooltip from './components/GlobalTooltip';
+import NotificationToast from './components/NotificationToast';
 import { parseCopiedText, formatAndCleanParsedOrder, parseMultipleOrdersFallback, ParsedOrder } from './utils/parser';
 import { 
   triggerCSVDownload, 
@@ -53,6 +56,28 @@ import {
   parseSPXText,
   matchSPXWithOrders
 } from './utils/spxExporter';
+
+const getCSCode = (csName?: string) => {
+  const normalized = (csName || '').trim().toLowerCase();
+  if (!normalized) return '';
+
+  let hash = 0;
+  for (let i = 0; i < normalized.length; i += 1) {
+    hash = (hash * 31 + normalized.charCodeAt(i)) % 100;
+  }
+
+  return String((hash % 90) + 10).padStart(2, '0');
+};
+
+// Get CS number_id from agents list, fallback to computed hash if not found
+const getCSNumberId = (csName: string, agentsList: CustomerService[]): string => {
+  const agent = agentsList.find(a => a.cs_name.toLowerCase() === csName.toLowerCase());
+  if (agent && agent.number_id) {
+    return String(agent.number_id).padStart(2, '0');
+  }
+  // Fallback to computed hash if number_id not found
+  return getCSCode(csName);
+};
 
 interface RenderCustomerNameWithAddressProps {
   customerName: string;
@@ -253,23 +278,55 @@ export default function App() {
   const [editingUserPin, setEditingUserPin] = useState<string>('');
   const [editingUserTarget, setEditingUserTarget] = useState<number>(15);
 
+  const normalizeDashboardRole = (role?: string, username?: string) => {
+    const normalizedRole = (role || '').toUpperCase();
+    const normalizedUsername = (username || '').toLowerCase();
+
+    if (normalizedRole === 'ADMIN' || normalizedRole === 'SUPERADMIN' || normalizedUsername === 'superadmin') {
+      return 'ADMIN';
+    }
+
+    if (normalizedRole === 'OWNER') {
+      return 'OWNER';
+    }
+
+    return 'CS';
+  };
+
+  const persistSession = (user: UserAccount) => {
+    const dashboardRole = normalizeDashboardRole(user.role, user.username);
+
+    localStorage.setItem('cs_mon_role', dashboardRole);
+    localStorage.setItem('cs_mon_cs_name', user.username);
+    localStorage.setItem('cs_mon_user_id', user.id);
+    localStorage.setItem('cs_mon_session', JSON.stringify({
+      role: dashboardRole,
+      username: user.username,
+      userId: user.id,
+      lastLoginAt: new Date().toISOString()
+    }));
+
+    return dashboardRole;
+  };
+
   // Load configuration and bootstrap data
   useEffect(() => {
     const creds = databaseService.getDbConfig();
     setSettingsUrl(creds.url);
     setSettingsKey(creds.key);
-    
-    // Check if there is an active session
-    const savedRole = localStorage.getItem('cs_mon_role');
-    const savedCS = localStorage.getItem('cs_mon_cs_name');
-    const savedUserId = localStorage.getItem('cs_mon_user_id');
-    
+
+    const savedSessionRaw = localStorage.getItem('cs_mon_session');
+    const savedSession = savedSessionRaw ? JSON.parse(savedSessionRaw) : null;
+    const savedRole = normalizeDashboardRole(savedSession?.role || localStorage.getItem('cs_mon_role') || '', savedSession?.username || localStorage.getItem('cs_mon_cs_name') || '');
+    const savedCS = savedSession?.username || localStorage.getItem('cs_mon_cs_name') || '';
+    const savedUserId = savedSession?.userId || localStorage.getItem('cs_mon_user_id') || '';
+
     if (savedRole === 'CS' && savedCS) {
       setCurrentRole('CS');
       setActiveCSName(savedCS);
       if (savedUserId) setActiveUserId(savedUserId);
-    } else if (savedRole === 'ADMIN') {
-      setCurrentRole('ADMIN');
+    } else if (savedRole === 'ADMIN' || savedRole === 'OWNER') {
+      setCurrentRole(savedRole === 'ADMIN' ? 'ADMIN' : 'OWNER');
       if (savedCS) setActiveCSName(savedCS);
       if (savedUserId) setActiveUserId(savedUserId);
     }
@@ -372,7 +429,7 @@ export default function App() {
     }
   }, [formDetail]);
 
-  // Execute Auto-Parser over Raw pasted copy info using Gemini API with local fallback
+  // Execute Auto-Parser over Raw pasted copy info using client-side parser engine
   const handleParseText = async () => {
     if (!rawPasteText || rawPasteText.trim() === '') {
       showToast('Mohon masukkan text orderan terlebih dahulu.', 'error');
@@ -381,25 +438,17 @@ export default function App() {
     
     setIsParsing(true);
     try {
-      const response = await fetch('/api/parse', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ text: rawPasteText }),
-      });
-
-      if (!response.ok) {
-        throw new Error('Gagal mendeteksi data via Gemini API');
-      }
-
-      const data = await response.json();
-      let parsedList: ParsedOrder[] = [];
-
-      if (data && Array.isArray(data.orders)) {
-        parsedList = data.orders.map((o: any) => formatAndCleanParsedOrder(o));
-      } else if (data) {
-        parsedList = [formatAndCleanParsedOrder(data as any)];
+      // Use client-side parser engine directly
+      let parsedList = parseMultipleOrdersFallback(rawPasteText);
+      
+      const csCode = getCSNumberId(activeCSName, agents);
+      if (csCode) {
+        parsedList = parsedList.map(o => {
+          if (o.detail_pesanan && !o.detail_pesanan.includes(`(${csCode})`)) {
+            o.detail_pesanan = `${o.detail_pesanan} (${csCode})`;
+          }
+          return o;
+        });
       }
 
       if (parsedList.length === 0) {
@@ -425,30 +474,8 @@ export default function App() {
         showToast('✨ Text order berhasil di-parse dan dibersihkan otomatis!', 'success');
       }
     } catch (err) {
-      console.warn("Fallback to client parse:", err);
-      // Fallback
-      const parsedList = parseMultipleOrdersFallback(rawPasteText);
-      
-      if (parsedList.length > 1) {
-        setBulkParsedOrders(parsedList);
-        setBulkModalStep('PREVIEW');
-        setIsBulkModalOpen(true);
-        showToast(`✨ Terdeteksi ${parsedList.length} orderan dengan parser lokal!`, 'success');
-      } else if (parsedList.length === 1) {
-        const single = parsedList[0];
-        setFormNama(single.nama);
-        setFormWA(single.no_wa);
-        setFormKecamatan(single.kecamatan);
-        setFormAlamat(single.alamat_lengkap);
-        setFormDetail(single.detail_pesanan);
-        setFormQty(1); // Default to 1
-        if (single.platform) setFormPlatform(single.platform);
-        if (single.total_pembayaran) setFormTotal(single.total_pembayaran);
-        if (single.metode_pembayaran) setFormMetode(single.metode_pembayaran);
-        showToast('✨ Text order di-parse menggunakan parser cadangan lokal.', 'success');
-      } else {
-        showToast('Gagal mendeteksi orderan apapun dari teks tersebut.', 'error');
-      }
+      console.error("Parser error:", err);
+      showToast('Gagal mem-parse text orderan: ' + (err instanceof Error ? err.message : 'Unknown error'), 'error');
     } finally {
       setIsParsing(false);
     }
@@ -471,15 +498,25 @@ export default function App() {
       // Automatically keep the detail_pesanan platform suffix updated if they swap platform inside bulk card!
       if (field === 'platform') {
         let cleanDetail = (updated.detail_pesanan || '').trim();
-        cleanDetail = cleanDetail.replace(/\s+[CFT]$/i, ''); // strip existing
+        const csCode = getCSNumberId(activeCSName, agents);
+        const codeSuffix = csCode ? ` \\(${csCode}\\)` : '';
         
-        let code = '';
-        if (value === 'CTWA') code = 'C';
-        else if (value === 'FACEBOOK') code = 'F';
-        else if (value === 'TIKTOK') code = 'T';
+        const regexWithCS = new RegExp(`\\s+[CFT]${codeSuffix}$`, 'i');
+        const regexWithoutCS = new RegExp(`\\s+[CFT]$`, 'i');
         
-        if (code) {
-          updated.detail_pesanan = `${cleanDetail} ${code}`;
+        if (regexWithCS.test(cleanDetail)) {
+          cleanDetail = cleanDetail.replace(regexWithCS, '').trim();
+        } else if (regexWithoutCS.test(cleanDetail)) {
+          cleanDetail = cleanDetail.replace(regexWithoutCS, '').trim();
+        }
+        
+        let platCode = '';
+        if (value === 'CTWA') platCode = 'C';
+        else if (value === 'FACEBOOK') platCode = 'F';
+        else if (value === 'TIKTOK') platCode = 'T';
+        
+        if (platCode) {
+          updated.detail_pesanan = `${cleanDetail} ${platCode}${csCode ? ` (${csCode})` : ''}`;
         }
       }
       
@@ -661,11 +698,22 @@ export default function App() {
       // Format product description to append platform code suffix if not present
       let cleanDetail = formDetail.trim();
       const codeToAppend = formPlatform === 'CTWA' ? 'C' : formPlatform === 'FACEBOOK' ? 'F' : formPlatform === 'TIKTOK' ? 'T' : '';
+      const csCode = getCSNumberId(activeCSName, agents);
+
       if (codeToAppend) {
-        const hasCodeRegex = new RegExp(`\\b${codeToAppend}\\s*$`, 'i');
-        if (!hasCodeRegex.test(cleanDetail.toUpperCase())) {
-          cleanDetail = `${cleanDetail} ${codeToAppend}`;
+        let detailWithoutCS = cleanDetail;
+        if (csCode && cleanDetail.endsWith(`(${csCode})`)) {
+          detailWithoutCS = cleanDetail.substring(0, cleanDetail.lastIndexOf(`(${csCode})`)).trim();
         }
+
+        const hasCodeRegex = new RegExp(`\\b${codeToAppend}$`, 'i');
+        if (!hasCodeRegex.test(detailWithoutCS.toUpperCase())) {
+          detailWithoutCS = `${detailWithoutCS} ${codeToAppend}`;
+        }
+        
+        cleanDetail = csCode ? `${detailWithoutCS} (${csCode})` : detailWithoutCS;
+      } else if (csCode && !cleanDetail.includes(`(${csCode})`)) {
+        cleanDetail = `${cleanDetail} (${csCode})`;
       }
 
       // Setup Combined Name with Address for Logistics carrier ease if requested
@@ -806,10 +854,15 @@ export default function App() {
         is_active: true
       });
 
-      // 2. Create customer service agent reference
+      // 2. Generate unique number_id for the new agent
+      const maxNumberId = agents.reduce((max, a) => Math.max(max, a.number_id || 0), 0);
+      const newNumberId = Math.min(maxNumberId + 10, 99); // Increment by 10, max 99
+
+      // 3. Create customer service agent reference
       const savedAgent = await databaseService.saveCustomerServiceAgent({
         user_id: savedUser.id,
         cs_name: savedUser.username,
+        number_id: newNumberId,
         is_active: true,
         target_daily_orders: newCSTarget || 15
       });
@@ -979,9 +1032,9 @@ export default function App() {
       return;
     }
 
-    // Try finding in database as CS
+    // Try finding in database across all roles from user_accounts
     const matchedUser = users.find(
-      u => u.username.toLowerCase() === enteredUsername.toLowerCase() && u.role === 'CS'
+      u => u.username.toLowerCase() === enteredUsername.toLowerCase()
     );
 
     if (!matchedUser) {
@@ -1017,14 +1070,12 @@ export default function App() {
       console.error('Failed to save audit log, logging in anyway:', err);
     }
 
+    const dashboardRole = persistSession(matchedUser);
+
     // Set Global Context Settings
-    setCurrentRole(matchedUser.role);
+    setCurrentRole(dashboardRole as 'CS' | 'ADMIN' | 'OWNER');
     setActiveCSName(matchedUser.username);
     setActiveUserId(matchedUser.id);
-
-    localStorage.setItem('cs_mon_role', matchedUser.role);
-    localStorage.setItem('cs_mon_cs_name', matchedUser.username);
-    localStorage.setItem('cs_mon_user_id', matchedUser.id);
 
     // Reset login forms
     setLoginUsername('');
@@ -1032,7 +1083,7 @@ export default function App() {
     setSelectedCSForLogin(null);
     setLoginError(null);
 
-    showToast(`Halo ${matchedUser.username}, Anda berhasil masuk sebagai Customer Service!`, 'success');
+    showToast(`Halo ${matchedUser.username}, Anda berhasil masuk sebagai ${matchedUser.role}!`, 'success');
   };
 
   // Real Login Flow for Admin: credentials, verify
@@ -1089,14 +1140,12 @@ export default function App() {
       console.error('Failed to save audit log, logging in anyway:', err);
     }
 
+    const dashboardRole = persistSession(matchedUser);
+
     // Set Global Context Settings
-    setCurrentRole(matchedUser.role);
+    setCurrentRole(dashboardRole as 'CS' | 'ADMIN' | 'OWNER');
     setActiveCSName(matchedUser.username);
     setActiveUserId(matchedUser.id);
-
-    localStorage.setItem('cs_mon_role', matchedUser.role);
-    localStorage.setItem('cs_mon_cs_name', matchedUser.username);
-    localStorage.setItem('cs_mon_user_id', matchedUser.id);
 
     // Reset admin login state
     setAdminPinInput('');
@@ -1121,6 +1170,7 @@ export default function App() {
     localStorage.removeItem('cs_mon_role');
     localStorage.removeItem('cs_mon_cs_name');
     localStorage.removeItem('cs_mon_user_id');
+    localStorage.removeItem('cs_mon_session');
     showToast('Berhasil keluar dari sistem!', 'info');
   };
 
@@ -1186,6 +1236,15 @@ export default function App() {
   const totalPendingResiCount = orders.filter(o => !o.receipt_number).length;
 
   const orderCSNamesList = Array.from(new Set(orders.map(o => o.cs_name || 'Tidak Diketahui')));
+
+  const formatProductWithCSCode = (productName: string, csName?: string) => {
+    const code = getCSNumberId(csName || '', agents);
+    if (!code) return productName;
+    
+    if (productName.includes(`(${code})`)) return productName;
+    
+    return `${productName} (${code})`;
+  };
 
   // Find target orders for currently logged in CS
   const myAgentProfile = agents.find(a => a.cs_name.toLowerCase() === activeCSName.toLowerCase());
@@ -1493,7 +1552,7 @@ export default function App() {
                               </div>
                               <p className="font-bold text-slate-900">👤 {m.matchedOrder.customer_name}</p>
                               <p>📞 {m.matchedOrder.phone_number}</p>
-                              <p>🛍️ {m.matchedOrder.product_name}</p>
+                              <p>🛍️ {formatProductWithCSCode(m.matchedOrder.product_name, m.matchedOrder.cs_name)}</p>
                               <div className="flex justify-between text-[10px] text-slate-500 pt-1 border-t border-slate-200/80">
                                 <span>Nominal: <strong className="text-slate-800 font-mono">Rp {m.matchedOrder.total_payment.toLocaleString('id-ID')}</strong></span>
                                 <span>CS: <strong className="text-indigo-600 font-semibold">{m.matchedOrder.cs_name}</strong></span>
@@ -1558,7 +1617,7 @@ export default function App() {
                                 <div key={order.id} className="p-2 bg-white hover:bg-indigo-50 rounded-lg border border-slate-200/80 flex items-center justify-between gap-3 text-[11px] hover:border-indigo-300 transition-colors">
                                   <div className="min-w-0">
                                     <p className="font-bold text-slate-900 leading-tight">👤 {order.customer_name} ({order.phone_number})</p>
-                                    <p className="text-slate-500 truncate mt-0.5">📦 {order.product_name} • Rp {order.total_payment.toLocaleString('id-ID')}</p>
+                                    <p className="text-slate-500 truncate mt-0.5">📦 {formatProductWithCSCode(order.product_name, order.cs_name)} • Rp {order.total_payment.toLocaleString('id-ID')}</p>
                                     <p className="text-[10px] text-slate-405">ID Order: {order.id.slice(0, 8)}... | Tanggal: {new Date(order.created_at).toLocaleDateString('id-ID')} | CS: {order.cs_name}</p>
                                   </div>
                                   <button
@@ -1587,68 +1646,15 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col antialiased">
       
-      {/* Premium Header */}
-      <header id="main_header" className="bg-slate-900 border-b border-slate-800 py-3 sm:py-4 px-4 sm:px-6 md:px-12 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 sticky top-0 z-40 text-white shadow-lg">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 sm:w-10 sm:h-10 bg-emerald-500 text-slate-950 rounded-xl flex items-center justify-center font-black tracking-tighter text-lg sm:text-xl shadow-md shrink-0">
-            KS
-          </div>
-          <div>
-            <h1 className="text-base sm:text-xl font-bold tracking-tight flex items-center gap-2 leading-tight">
-              CS MONITORIZER
-              <span className="hidden sm:inline-block text-[10px] font-bold text-emerald-400 bg-emerald-950/50 px-2 py-0.5 rounded-full font-mono border border-emerald-800">SCHEMA VERSION</span>
-            </h1>
-            <p className="text-[10px] sm:text-xs text-slate-400 font-medium">By Karya Semesta Grup</p>
-          </div>
-        </div>
+      <AppHeader
+        currentRole={currentRole}
+        activeCSName={activeCSName}
+        databaseService={databaseService}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        onLogout={handleLogout}
+      />
 
-        {/* Database Credentials Status and Controls */}
-        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto justify-between sm:justify-end">
-          <button 
-            id="db-badge-toggle"
-            onClick={() => setIsSettingsOpen(true)}
-            className={`flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border transition-all cursor-pointer ${
-              databaseService.isUsingSupabase() 
-                ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300 hover:bg-emerald-900/60' 
-                : 'bg-amber-950/60 border-amber-500/50 text-amber-300 hover:bg-amber-900/60'
-            }`}
-          >
-            <Database className="w-3.5 h-3.5 animate-pulse shrink-0" />
-            <span className="hidden xs:inline">Supabase Postgres {databaseService.isUsingSupabase() ? 'Connected' : '(Offline Mode)'}</span>
-            <span className="xs:hidden">DB: {databaseService.isUsingSupabase() ? 'Connected' : 'Offline'}</span>
-            <Settings className="w-3 h-3 ml-0.5 opacity-75 shrink-0" />
-          </button>
-
-          {currentRole !== 'LOGIN' && (
-            <div className="flex items-center gap-2 pl-2 sm:pl-3 border-l border-slate-800 sm:border-slate-700">
-              <span className="text-xs font-medium text-slate-300">
-                <span className="hidden md:inline">Aktivitas: </span>
-                <strong className="text-white font-bold bg-slate-800 px-2 py-1 rounded border border-slate-700">{currentRole === 'ADMIN' ? '👑 Admin' : currentRole === 'OWNER' ? '🌟 Owner' : `👩‍💻 CS ${activeCSName}`}</strong>
-              </span>
-              <button 
-                id="logout_btn"
-                onClick={handleLogout}
-                className="flex items-center gap-1 bg-red-950/50 hover:bg-red-900/60 text-red-300 text-[10px] sm:text-xs font-bold px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg transition-colors cursor-pointer border border-red-900/50 shrink-0"
-              >
-                <LogOut className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                <span className="hidden xs:inline">Keluar</span>
-              </button>
-            </div>
-          )}
-        </div>
-      </header>
-
-      {/* Interactive Toast Notification Module */}
-      {notification && (
-        <div id="toast_node" className={`fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4_5 py-3.5 rounded-xl shadow-xl border text-sm max-w-sm transition-all duration-350 animate-bounce ${
-          notification.type === 'success' ? 'bg-emerald-900 border-emerald-600 text-emerald-100' :
-          notification.type === 'error' ? 'bg-rose-900 border-rose-600 text-rose-100' :
-          'bg-slate-900 border-slate-600 text-slate-100'
-        }`}>
-          <div className="w-2.5 h-2.5 rounded-full bg-current animate-ping" />
-          <span>{notification.message}</span>
-        </div>
-      )}
+      <NotificationToast notification={notification} />
 
       {/* Main Container Area */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 md:px-8 py-8">
@@ -1686,10 +1692,8 @@ export default function App() {
               <p className="text-sm text-slate-500">Pilihlah Akun Customer Service atau masuk sebagai Administrator.</p>
             </div>
 
-            <div className="grid md:grid-cols-2 gap-8 items-stretch">
-              
-              {/* Left Box: CS Select Area */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-8 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow relative overflow-hidden">
+            <div className="max-w-3xl mx-auto">
+              <div className="bg-white rounded-2xl border border-slate-200 p-8 shadow-sm hover:shadow-md transition-shadow relative overflow-hidden">
                 <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-50 rounded-full translate-x-12 -translate-y-12 -z-0 opacity-50" />
                 
                 <div className="relative z-10 space-y-6">
@@ -1698,59 +1702,37 @@ export default function App() {
                       <Smartphone className="w-6 h-6" />
                     </div>
                     <div>
-                      <h3 className="text-lg font-bold text-slate-950">Workspace Customer Service</h3>
-                      <p className="text-xs text-slate-400">Petugas CS Karya Semesta Grup</p>
+                      <h3 className="text-lg font-bold text-slate-950">Login Portal</h3>
+                      <p className="text-xs text-slate-400">Gunakan akun dari tabel user_accounts untuk masuk ke sistem</p>
                     </div>
                   </div>
 
                   <p className="text-slate-500 text-sm leading-relaxed">
-                    Masuk untuk menginput orderan, menggunakan parser alamat otomatis, dan memantau peringkat omset performa closing harian Anda.
+                    Masuk dengan satu form untuk semua role: CS, Admin, maupun Owner. Pilih akun atau ketik username lalu masukkan PIN sesuai data tabel user_accounts.
                   </p>
 
-                  {/* Dynamic user accounts selection */}
+                  {/* Username login only */}
                   <div className="space-y-3">
-                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">PILIH PROFIL CS AKTIF :</label>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {users.filter(u => u.role === 'CS' && u.is_active).map(u => (
-                        <button
-                          key={u.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedCSForLogin(u);
-                            setLoginError(null);
-                          }}
-                          className={`border rounded-lg py-2.5 px-3 text-xs font-bold transition-all text-left flex items-center justify-between cursor-pointer ${
-                            selectedCSForLogin?.id === u.id
-                              ? 'bg-emerald-50 border-emerald-400 text-emerald-800 ring-2 ring-emerald-500/20'
-                              : 'bg-slate-50 hover:bg-emerald-50 border-slate-200 text-slate-600 hover:text-emerald-700 hover:border-emerald-300'
-                          }`}
-                        >
-                          {u.username}
-                          <User className="w-3.5 h-3.5 opacity-60" />
-                        </button>
-                      ))}
-                    </div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">USERNAME :</label>
+                    <input 
+                      type="text" 
+                      placeholder="Username akun dari user_accounts"
+                      value={loginUsername}
+                      onChange={(e) => {
+                        setLoginUsername(e.target.value);
+                        setSelectedCSForLogin(null);
+                        setLoginError(null);
+                      }}
+                      className="w-full text-sm border border-slate-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                    />
                   </div>
 
-                  {/* Or Manual Username typing if needed */}
+                  {/* PIN input */}
                   <div className="border-t border-slate-100 pt-4 space-y-3">
-                    {!selectedCSForLogin && (
-                      <div>
-                        <label className="block text-xs font-bold text-slate-500 mb-1">Atau Ketik Username :</label>
-                        <input 
-                          type="text" 
-                          placeholder="Username CS Anda..."
-                          value={loginUsername}
-                          onChange={(e) => setLoginUsername(e.target.value)}
-                          className="w-full text-sm border border-slate-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
-                        />
-                      </div>
-                    )}
-
-                    {(selectedCSForLogin || loginUsername) && (
+                    {loginUsername && (
                       <form onSubmit={handleCSLoginSubmit} className="space-y-3">
                         <div className="bg-emerald-50/50 p-3 rounded-lg border border-emerald-100 text-xs text-emerald-800 flex items-center justify-between">
-                          <span>Akses Masuk: <strong>{selectedCSForLogin ? selectedCSForLogin.username : loginUsername}</strong></span>
+                          <span>Akses Masuk: <strong>{loginUsername}</strong></span>
                           <button 
                             type="button" 
                             onClick={() => {
@@ -1765,14 +1747,14 @@ export default function App() {
 
                         <div>
                           <label className="block text-xs font-bold text-slate-600 mb-1 flex items-center gap-1">
-                            <Lock className="w-3 h-3 text-emerald-600" /> Masukkan PIN Sandi (Default: 1234)
+                            <Lock className="w-3 h-3 text-emerald-600" /> Masukkan PIN sesuai data tabel user_accounts
                           </label>
                           <div className="flex gap-2">
                             <input 
                               type="password" 
                               pattern="[0-9]*"
                               inputMode="numeric"
-                              placeholder="Masukkan PIN 4 angka..."
+                              placeholder="PIN dari tabel user_accounts"
                               maxLength={8}
                               value={loginPinInput}
                               onChange={(e) => setLoginPinInput(e.target.value)}
@@ -1796,69 +1778,6 @@ export default function App() {
 
                 <div className="text-xs text-slate-400 mt-6 pt-4 border-t border-slate-100 flex items-center gap-1">
                   <UserCheck className="w-3.5 h-3.5 text-emerald-500" /> Terkoneksi dengan logger otentikasi login_logs.
-                </div>
-              </div>
-
-              {/* Right Box: Admin Select Area */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-8 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow relative overflow-hidden">
-                <div className="absolute top-0 right-0 w-32 h-32 bg-slate-100 rounded-full translate-x-12 -translate-y-12 -z-0 opacity-50" />
-                
-                <div className="relative z-10 space-y-6">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 bg-indigo-50 border border-indigo-100 text-indigo-700 rounded-xl flex items-center justify-center">
-                      <Shield className="w-6 h-6" />
-                    </div>
-                    <div>
-                      <h3 className="text-lg font-bold text-slate-950">Akses Owner & Admin</h3>
-                      <p className="text-xs text-slate-400">Eksekutif Bisnis & Supervisor</p>
-                    </div>
-                  </div>
-
-                  <p className="text-slate-500 text-sm leading-relaxed">
-                    Masuk sebagai <strong>Owner</strong> untuk melihat Ringkasan Eksekutif Bisnis secara real-time, atau masuk sebagai <strong>Admin</strong> untuk logistik & manajemen akun.
-                  </p>
-
-                  <form onSubmit={handleAdminLoginSubmit} className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-500 mb-1">Username :</label>
-                      <input 
-                        type="text" 
-                        placeholder="Contoh: owner / admin"
-                        value={adminUsernameInput}
-                        onChange={(e) => setAdminUsernameInput(e.target.value)}
-                        className="w-full text-sm border border-slate-300 rounded-lg px-3 py-2.5 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-500 mb-1">PIN Sandi Akses :</label>
-                      <input 
-                        type="password" 
-                        placeholder="Masukkan PIN Sandi..."
-                        value={adminPinInput}
-                        onChange={(e) => setAdminPinInput(e.target.value)}
-                        className="w-full text-sm border border-slate-300 rounded-lg px-3 py-2.5 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden text-center tracking-widest font-mono"
-                      />
-                      {adminLoginError && (
-                        <p className="text-rose-600 text-xs mt-1.5 font-semibold">{adminLoginError}</p>
-                      )}
-                      <span className="text-[10px] text-slate-400 block mt-2 text-left leading-relaxed">
-                        💡 Gunakan <strong>owner</strong> (PIN: <strong>owner123</strong>) untuk Dashboard Owner <br/>
-                        💡 Gunakan <strong>admin</strong> (PIN: <strong>admin123</strong>) untuk Admin Panel
-                      </span>
-                    </div>
-
-                    <button
-                      type="submit"
-                      className="w-full bg-slate-950 hover:bg-slate-900 text-white font-bold text-sm py-3 rounded-lg transition-all flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-                    >
-                      Verifikasi Sandi & Masuk
-                    </button>
-                  </form>
-                </div>
-
-                <div className="text-xs text-slate-400 mt-6 pt-4 border-t border-slate-100 flex items-center gap-1">
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" /> Executive indicators active.
                 </div>
               </div>
 
@@ -2310,7 +2229,7 @@ Total: 153000"
                                 <div className="border-t border-slate-200/50 pt-2.5 flex justify-between items-start gap-2">
                                   <div className="min-w-0">
                                     <div className="text-slate-700 text-xs font-semibold truncate font-mono">
-                                      {order.product_name}
+                                      {formatProductWithCSCode(order.product_name, order.cs_name)}
                                     </div>
                                     <div className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1.5">
                                       <span className="bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-mono text-[9px] font-bold">Qty: {order.qty}</span>
@@ -2392,8 +2311,8 @@ Total: 153000"
                                     <div className="text-[10px] font-mono text-slate-400 mt-0.5">{order.phone_number || ''}</div>
                                   </td>
                                   <td className="py-3 px-3">
-                                    <div className="text-slate-700 font-semibold truncate font-mono" title={order.product_name}>
-                                      {order.product_name}
+                                    <div className="text-slate-700 font-semibold truncate font-mono" title={formatProductWithCSCode(order.product_name, order.cs_name)}>
+                                      {formatProductWithCSCode(order.product_name, order.cs_name)}
                                     </div>
                                     <div className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1.5">
                                       <span className="bg-slate-100 text-slate-600 px-1 py-0.2 rounded font-mono text-[9px] font-bold">Qty: {order.qty}</span>
@@ -2628,7 +2547,7 @@ Total: 153000"
 
                                   <div className="border-t border-slate-100 pt-2.5 flex justify-between items-start gap-2">
                                     <div>
-                                      <div className="text-slate-700 font-semibold truncate font-mono">{order.product_name}</div>
+                                      <div className="text-slate-700 font-semibold truncate font-mono">{formatProductWithCSCode(order.product_name, order.cs_name)}</div>
                                       <div className="text-[10px] text-slate-400 mt-1 flex items-center gap-1.5">
                                         <span className="bg-slate-100 text-slate-600 px-1 py-0.2 rounded font-mono text-[9px] font-bold">Qty: {order.qty}</span>
                                         <span>📅 {timeStr}</span>
@@ -2722,7 +2641,7 @@ Total: 153000"
                                         <div className="text-[10px] text-slate-450 font-mono mt-0.5">{order.phone_number}</div>
                                       </td>
                                       <td className="py-3 px-3">
-                                        <div className="text-slate-700 font-semibold truncate font-mono" title={order.product_name}>{order.product_name}</div>
+                                        <div className="text-slate-700 font-semibold truncate font-mono" title={formatProductWithCSCode(order.product_name, order.cs_name)}>{formatProductWithCSCode(order.product_name, order.cs_name)}</div>
                                         <div className="text-[10px] text-slate-400 mt-1 flex items-center gap-1.5">
                                           <span className="bg-slate-100 text-slate-600 px-1 py-0.2 rounded font-mono text-[9px] font-bold">Qty: {order.qty}</span>
                                         </div>
@@ -3757,7 +3676,7 @@ Total: 153000"
                                   {order.phone_number || ''}
                                 </td>
                                 <td className="py-3 px-4 font-semibold text-slate-700">
-                                  {order.product_name}
+                                  {formatProductWithCSCode(order.product_name, order.cs_name)}
                                 </td>
                                 <td className="py-3 px-4 text-center font-bold font-mono">
                                   {order.qty || 1}
@@ -3959,7 +3878,7 @@ Total: 153000"
                                 <tr key={o.id} className="hover:bg-slate-50/50">
                                   <td className="py-2.5 px-3 text-[10px] text-slate-450 font-mono">{new Date(o.created_at).toLocaleDateString('id-ID')}</td>
                                   <td className="py-2.5 px-3 font-bold text-slate-900">{o.customer_name}</td>
-                                  <td className="py-2.5 px-3 font-semibold text-slate-700">{o.product_name}</td>
+                                  <td className="py-2.5 px-3 font-semibold text-slate-700">{formatProductWithCSCode(o.product_name, o.cs_name)}</td>
                                   <td className="py-2.5 px-3 text-center font-bold font-mono">{o.qty}</td>
                                   <td className="py-2.5 px-3">
                                     <span className="bg-slate-100 px-1.5 py-0.5 rounded text-slate-650 font-extrabold text-[10px]">
@@ -4065,7 +3984,7 @@ Total: 153000"
                                 <tr key={o.id} className="hover:bg-slate-50/50">
                                   <td className="py-2.5 px-3 text-[10px] text-slate-450 font-mono">{new Date(o.created_at).toLocaleDateString('id-ID')}</td>
                                   <td className="py-2.5 px-3 font-bold text-slate-900">{o.customer_name}</td>
-                                  <td className="py-2.5 px-3 font-semibold text-slate-700">{o.product_name}</td>
+                                  <td className="py-2.5 px-3 font-semibold text-slate-700">{formatProductWithCSCode(o.product_name, o.cs_name)}</td>
                                   <td className="py-2.5 px-3 text-center font-bold font-mono">{o.qty}</td>
                                   <td className="py-2.5 px-3">
                                     <span className="bg-slate-100 px-1.5 py-0.5 rounded text-slate-650 font-bold text-[10px]">
@@ -4997,23 +4916,7 @@ Total: 150000`}
         <p className="text-[10px] text-slate-300 mt-1 font-mono">Terkoneksi dengan table: customer_service, orders, login_logs, user_accounts</p>
       </footer>
 
-      {/* GLOBAL VIEWPORT-SAFE TOOLTIP */}
-      {globalTooltip && (
-        <div 
-          className="fixed pointer-events-none z-[99999] bg-slate-900 text-slate-100 p-3 rounded-xl shadow-2xl border border-slate-800 text-[11px] leading-relaxed max-w-[280px] -translate-x-1/2 -translate-y-full transition-all duration-150 ease-out origin-bottom whitespace-normal break-words"
-          style={{
-            left: `${globalTooltip.x + globalTooltip.width / 2}px`,
-            top: `${globalTooltip.y - 10}px`
-          }}
-        >
-          <div className="font-extrabold text-[9px] uppercase tracking-wider text-emerald-400 mb-1 flex items-center gap-1 font-mono">
-            <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> Alamat Pengiriman
-          </div>
-          <div className="text-slate-200 font-semibold">{globalTooltip.text}</div>
-          {/* Tooltip Chevron */}
-          <div className="absolute top-full left-1/2 -translate-x-1/2 bg-slate-900 border-r border-b border-slate-800 transform rotate-45 -mt-1" style={{ width: '8px', height: '8px' }} />
-        </div>
-      )}
+      <GlobalTooltip tooltip={globalTooltip} />
 
     </div>
   );

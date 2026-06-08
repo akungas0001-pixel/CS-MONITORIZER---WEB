@@ -35,18 +35,15 @@ const INITIAL_USERS: UserAccount[] = [
   { id: '2cc1e15e-be99-4c55-bcd0-e7ff531d05db', username: 'Dewi', password_pin: '1234', role: 'CS', is_active: true, created_at: new Date(Date.now() - 29 * 24 * 3600 * 1000).toISOString() },
   { id: '9a9da3fb-cbd2-4ee8-ab33-dd11ffcdafe2', username: 'Rian', password_pin: '1234', role: 'CS', is_active: true, created_at: new Date(Date.now() - 28 * 24 * 3600 * 1000).toISOString() },
   { id: 'f23fcca9-ad10-449e-ba21-cc541ee08821', username: 'Anisa', password_pin: '1234', role: 'CS', is_active: true, created_at: new Date(Date.now() - 27 * 24 * 3600 * 1000).toISOString() },
-  { id: 'aa7dafc9-22ad-4ef1-bcc0-88eeffa1cdff', username: 'Fahmi', password_pin: '1234', role: 'CS', is_active: true, created_at: new Date(Date.now() - 26 * 24 * 3600 * 1000).toISOString() },
-  { id: 'ec6ee08c-90fc-40cc-9d10-8cf9b33a776c', username: 'admin', password_pin: 'admin123', role: 'ADMIN', is_active: true, created_at: new Date(Date.now() - 40 * 24 * 3600 * 1000).toISOString() },
-  { id: 'f47ac10b-58cc-4372-a567-0e02b2c3d479', username: 'superadmin', password_pin: 'admin123', role: 'ADMIN', is_active: true, created_at: new Date(Date.now() - 41 * 24 * 3600 * 1000).toISOString() },
-  { id: 'bde2cf92-48df-41fd-a392-411a0eff9ce8', username: 'owner', password_pin: 'owner123', role: 'OWNER', is_active: true, created_at: new Date(Date.now() - 42 * 24 * 3600 * 1000).toISOString() }
+  { id: 'aa7dafc9-22ad-4ef1-bcc0-88eeffa1cdff', username: 'Fahmi', password_pin: '1234', role: 'CS', is_active: true, created_at: new Date(Date.now() - 26 * 24 * 3600 * 1000).toISOString() }
 ];
 
 const INITIAL_CS: CustomerService[] = [
-  { id: 'eab10200-a0ff-4cbb-92dd-1cca77ffa011', user_id: '62e6e3da-cad3-47e9-a4fc-bd9beeb12ca1', cs_name: 'Siska', is_active: true, target_daily_orders: 15, created_at: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString() },
-  { id: '6cb23091-cbf2-4112-beeb-2ccbffaa0322', user_id: '2cc1e15e-be99-4c55-bcd0-e7ff531d05db', cs_name: 'Dewi', is_active: true, target_daily_orders: 15, created_at: new Date(Date.now() - 29 * 24 * 3600 * 1000).toISOString() },
-  { id: '9ab228ca-cfd1-4ee2-bebd-3ccdff990033', user_id: '9a9da3fb-cbd2-4ee8-ab33-dd11ffcdafe2', cs_name: 'Rian', is_active: true, target_daily_orders: 10, created_at: new Date(Date.now() - 28 * 24 * 3600 * 1000).toISOString() },
-  { id: 'faa223af-0fa3-431d-bbaa-5ddcff880455', user_id: 'f23fcca9-ad10-449e-ba21-cc541ee08821', cs_name: 'Anisa', is_active: true, target_daily_orders: 20, created_at: new Date(Date.now() - 27 * 24 * 3600 * 1000).toISOString() },
-  { id: '5ab229fa-bebc-418c-bdcd-eeffccaa0566', user_id: 'aa7dafc9-22ad-4ef1-bcc0-88eeffa1cdff', cs_name: 'Fahmi', is_active: true, target_daily_orders: 15, created_at: new Date(Date.now() - 26 * 24 * 3600 * 1000).toISOString() }
+  { id: 'eab10200-a0ff-4cbb-92dd-1cca77ffa011', user_id: '62e6e3da-cad3-47e9-a4fc-bd9beeb12ca1', cs_name: 'Siska', number_id: 10, is_active: true, target_daily_orders: 15, created_at: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString() },
+  { id: '6cb23091-cbf2-4112-beeb-2ccbffaa0322', user_id: '2cc1e15e-be99-4c55-bcd0-e7ff531d05db', cs_name: 'Dewi', number_id: 20, is_active: true, target_daily_orders: 15, created_at: new Date(Date.now() - 29 * 24 * 3600 * 1000).toISOString() },
+  { id: '9ab228ca-cfd1-4ee2-bebd-3ccdff990033', user_id: '9a9da3fb-cbd2-4ee8-ab33-dd11ffcdafe2', cs_name: 'Rian', number_id: 30, is_active: true, target_daily_orders: 10, created_at: new Date(Date.now() - 28 * 24 * 3600 * 1000).toISOString() },
+  { id: 'faa223af-0fa3-431d-bbaa-5ddcff880455', user_id: 'f23fcca9-ad10-449e-ba21-cc541ee08821', cs_name: 'Anisa', number_id: 40, is_active: true, target_daily_orders: 20, created_at: new Date(Date.now() - 27 * 24 * 3600 * 1000).toISOString() },
+  { id: '5ab229fa-bebc-418c-bdcd-eeffccaa0566', user_id: 'aa7dafc9-22ad-4ef1-bcc0-88eeffa1cdff', cs_name: 'Fahmi', number_id: 50, is_active: true, target_daily_orders: 15, created_at: new Date(Date.now() - 26 * 24 * 3600 * 1000).toISOString() }
 ];
 
 const INITIAL_ORDERS: Order[] = [
@@ -183,45 +180,6 @@ export const databaseService = {
           .select('*')
           .order('created_at', { ascending: false });
         if (error) throw error;
-
-        // Ensure standard admin & owner accounts are in the database so admin, superadmin & owner are never locked out
-        const hasAdmin = (data || []).some(u => u.role === 'ADMIN' && u.username.toLowerCase() === 'admin');
-        const hasSuperAdmin = (data || []).some(u => u.role === 'ADMIN' && u.username.toLowerCase() === 'superadmin');
-        const hasOwner = (data || []).some(u => u.role === 'OWNER' && u.username.toLowerCase() === 'owner');
-        let resultingData = [...(data || [])];
-        if (!hasAdmin) {
-          resultingData.push({
-            id: 'ec6ee08c-90fc-40cc-9d10-8cf9b33a776c',
-            username: 'admin',
-            password_pin: 'admin123',
-            role: 'ADMIN',
-            is_active: true,
-            created_at: new Date(Date.now() - 40 * 24 * 3600 * 1000).toISOString()
-          });
-        }
-        if (!hasSuperAdmin) {
-          resultingData.push({
-            id: 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
-            username: 'superadmin',
-            password_pin: 'admin123',
-            role: 'ADMIN',
-            is_active: true,
-            created_at: new Date(Date.now() - 41 * 24 * 3600 * 1000).toISOString()
-          });
-        }
-        if (!hasOwner) {
-          resultingData.push({
-            id: 'bde2cf92-48df-41fd-a392-411a0eff9ce8',
-            username: 'owner',
-            password_pin: 'owner123',
-            role: 'OWNER',
-            is_active: true,
-            created_at: new Date(Date.now() - 42 * 24 * 3600 * 1000).toISOString()
-          });
-        }
-        if (!hasAdmin || !hasSuperAdmin || !hasOwner) {
-          return resultingData;
-        }
 
         return data || [];
       } catch (err) {
@@ -731,16 +689,14 @@ CREATE POLICY "Enable all access for everyone customer_service" ON public.custom
 CREATE POLICY "Enable all access for everyone login_logs" ON public.login_logs FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Enable all access for everyone orders" ON public.orders FOR ALL USING (true) WITH CHECK (true);
 
--- Insert default user_accounts
+-- Insert default CS accounts for demo data.
+-- Tambahkan akun ADMIN / OWNER langsung di tabel public.user_accounts bila dibutuhkan.
 INSERT INTO public.user_accounts (id, username, password_pin, role) VALUES 
 ('62e6e3da-cad3-47e9-a4fc-bd9beeb12ca1', 'Siska', '1234', 'CS'),
 ('2cc1e15e-be99-4c55-bcd0-e7ff531d05db', 'Dewi', '1234', 'CS'),
 ('9a9da3fb-cbd2-4ee8-ab33-dd11ffcdafe2', 'Rian', '1234', 'CS'),
 ('f23fcca9-ad10-449e-ba21-cc541ee08821', 'Anisa', '1234', 'CS'),
-('aa7dafc9-22ad-4ef1-bcc0-88eeffa1cdff', 'Fahmi', '1234', 'CS'),
-('ec6ee08c-90fc-40cc-9d10-8cf9b33a776c', 'admin', 'admin123', 'ADMIN'),
-('f47ac10b-58cc-4372-a567-0e02b2c3d479', 'superadmin', 'admin123', 'ADMIN'),
-('bde2cf92-48df-41fd-a392-411a0eff9ce8', 'owner', 'owner123', 'OWNER')
+('aa7dafc9-22ad-4ef1-bcc0-88eeffa1cdff', 'Fahmi', '1234', 'CS')
 ON CONFLICT (username) DO NOTHING;
 
 -- Insert default customer_services linked to accounts

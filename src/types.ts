@@ -11,6 +11,7 @@ export interface CustomerService {
   id: string;
   user_id: string | null;
   cs_name: string;
+  number_id: number;
   is_active: boolean;
   target_daily_orders: number;
   created_at: string;
